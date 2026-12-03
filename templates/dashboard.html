@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Festival Dashboard</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#0b1021; color:#e9ecef; margin:0; padding:1.5rem; }
+  h1 { text-align:center; color:#ffd43b; margin-bottom:0.2rem; }
+  .subtitle { text-align:center; color:#868e96; margin-bottom:1.5rem; }
+  .stats { display:flex; flex-wrap:wrap; gap:1rem; justify-content:center; margin-bottom:2rem; }
+  .stat-box { background:#161b33; border-radius:12px; padding:1rem 1.5rem; text-align:center; min-width:120px;}
+  .stat-box .num { font-size:1.6rem; font-weight:700; color:#69db7c; }
+  .stat-box .label { font-size:0.85rem; color:#adb5bd; }
+  table { width:100%; max-width:700px; margin:0 auto; border-collapse:collapse; background:#161b33; border-radius:12px; overflow:hidden;}
+  th, td { padding:0.8rem 1rem; text-align:left; }
+  th { background:#22284a; color:#ffd43b; }
+  tr:nth-child(even) { background:#1c2140; }
+  .rank1 { color:#ffd43b; font-weight:700; }
+  .rank2 { color:#ced4da; font-weight:700; }
+  .rank3 { color:#e8590c; font-weight:700; }
+</style>
+</head>
+<body>
+<h1>🏆 Ice Cream Festival — Live Rankings</h1>
+<div class="subtitle" id="lastUpdated">Loading...</div>
+
+<div class="stats" id="stats"></div>
+
+<table id="rankTable">
+  <thead>
+    <tr><th>#</th><th>Name</th><th>Faculty</th><th>Total (Rs.)</th><th>Purchases</th></tr>
+  </thead>
+  <tbody id="rankBody"></tbody>
+</table>
+
+<script>
+async function refresh() {
+  const res = await fetch('/api/dashboard');
+  const data = await res.json();
+  if (!data.ok) return;
+
+  const s = data.summary;
+  document.getElementById('stats').innerHTML = `
+    <div class="stat-box"><div class="num">${s.total_qr}</div><div class="label">Total Tickets</div></div>
+    <div class="stat-box"><div class="num">${s.registered}</div><div class="label">Registered</div></div>
+    <div class="stat-box"><div class="num">${s.vouchers_redeemed}/${s.total_vouchers}</div><div class="label">Vouchers Used</div></div>
+    <div class="stat-box"><div class="num">${s.total_sales}</div><div class="label">Total Sales</div></div>
+    <div class="stat-box"><div class="num">Rs. ${s.revenue.toFixed(2)}</div><div class="label">Revenue</div></div>
+  `;
+
+  const body = document.getElementById('rankBody');
+  body.innerHTML = data.ranking.map((r, i) => {
+    const rankClass = i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : '';
+    return `<tr>
+      <td class="${rankClass}">${i + 1}</td>
+      <td class="${rankClass}">${r.name}</td>
+      <td>${r.faculty}</td>
+      <td>Rs. ${r.total.toFixed(2)}</td>
+      <td>${r.purchase_count}</td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('lastUpdated').innerText = "Last updated: " + new Date().toLocaleTimeString();
+}
+
+refresh();
+setInterval(refresh, 4000); // auto-refresh every 4 seconds
+</script>
+</body>
+</html>

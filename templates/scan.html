@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stall Scanner</title>
+<script src="/static/js/qr-scanner.umd.min.js"></script>
+<script>
+  // Point the library to the locally-hosted worker file instead of the
+  // default CDN path — required so scanning works with no internet access.
+  if (window.QrScanner) {
+    QrScanner.WORKER_PATH = '/static/js/qr-scanner-worker.min.js';
+  }
+</script>
+<style>
+  body { font-family: system-ui, sans-serif; background:#fff9f0; margin:0; padding:1.5rem; }
+  h2 { color:#e8590c; text-align:center; }
+  .card { background:white; border-radius:14px; padding:1.5rem; max-width:420px; margin:0 auto; box-shadow:0 4px 12px rgba(0,0,0,0.08);}
+  select, input { width:100%; padding:0.8rem; margin:0.4rem 0; border-radius:8px; border:1px solid #ccc; font-size:1rem; box-sizing:border-box;}
+  button { width:100%; padding:0.9rem; background:#f76707; color:white; border:none; border-radius:8px; font-size:1.05rem; font-weight:600; margin-top:0.6rem;}
+  button:hover { background:#d9480f; }
+  button:disabled { background:#e9ecef; color:#adb5bd; cursor:not-allowed; }
+  #reader { width:100%; margin-bottom:0.5rem; }
+  .msg { text-align:center; margin-top:1rem; padding:0.7rem; border-radius:8px; font-weight:600; }
+  .ok { background:#d3f9d8; color:#2b8a3e; }
+  .err { background:#ffe3e3; color:#c92a2a; }
+  .buyer { text-align:center; background:#fff3bf; padding:0.7rem; border-radius:8px; margin-top:0.6rem; font-weight:600; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<h2>📷 Stall Scanner</h2>
+<div class="card">
+  <label>Stall</label>
+  <select id="stall">
+    {% for s in stalls %}<option value="{{s}}">{{s}}</option>{% endfor %}
+  </select>
+
+  <div id="reader"></div>
+  <div id="zoomControl" class="hidden" style="margin:0.5rem 0;">
+    <label style="font-size:0.85rem; color:#666;">🔍 Zoom (for small QR codes)</label>
+    <input type="range" id="zoomSlider" min="1" max="5" step="0.1" value="1" oninput="applyZoom(this.value)">
+  </div>
+  <input type="text" id="code" name="scan_code" placeholder="Scanned code appears here (or type manually)" style="text-transform:uppercase" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false">
+  <button onclick="startScan()">Start Camera</button>
+  <button onclick="toggleTorch()" id="torchBtn" class="hidden">🔦 Toggle Flashlight</button>
+  <button onclick="validateCode()" id="validateBtn" disabled>Validate Code</button>
+
+  <div id="buyerInfo" class="buyer hidden"></div>
+
+  <div id="amountSection" class="hidden">
+    <input type="number" id="amount" placeholder="Enter Amount (Rs.)" step="0.01">
+    <button onclick="recordPurchase()">Confirm Sale</button>
+  </div>
+
+  <div id="msg"></div>
+</div>
+
+<script>
+let scanner = null;
+let fallbackScanner = null;
+let currentCode = null;
+let torchOn = false;
+
+// Force-clear the code field on every page load. Mobile browsers sometimes
+// restore old form values on refresh/back-navigation, which was causing
+// staff to accidentally validate a stale/leftover code before scanning
+// anything new.
+window.addEventListener('DOMContentLoaded', () => {
+  setCodeField('');
+  document.getElementById('code').addEventListener('input', () => {
+    document.getElementById('validateBtn').disabled = document.getElementById('code').value.trim().length === 0;
+  });
+});
+// Also clear on pageshow (covers back/forward-cache restores on mobile Safari/Chrome)
+window.addEventListener('pageshow', () => setCodeField(''));
+
+function setCodeField(value) {
+  const codeField = document.getElementById('code');
+  codeField.value = value;
+  document.getElementById('validateBtn').disabled = value.trim().length === 0;
+}
+
+async function startScan() {
+  if (fallbackScanner) return;
+
+  // Single scanning engine (qr-scanner, WASM/zxing-based) used on ALL
+  // devices — Android and iPhone alike. We previously also tried the
+  // browser's native BarcodeDetector API on Android, but that API can
+  // report itself as "available" while silently failing at runtime on
+  // phones where the underlying Google Play Services barcode module isn't
+  // installed/updated — camera opens, nothing ever detects, no error shown.
+  // Using one single well-tested engine everywhere avoids that entirely.
+  const video = document.createElement('video');
+  video.style.width = '100%';
+  video.style.borderRadius = '10px';
+  document.getElementById('reader').innerHTML = '';
+  document.getElementById('reader').appendChild(video);
+
+  fallbackScanner = new QrScanner(
+    video,
+    (result) => {
+      const text = (result && result.data) ? result.data : result;
+      setCodeField(text.toUpperCase());
+      stopScan();
+      validateCode();
+    },
+    {
+      preferredCamera: 'environment',
+      highlightScanRegion: true,
+      highlightCodeOutline: true,
+      maxScansPerSecond: 10,
+      calculateScanRegion: (v) => {
+        // Zoom the scan region to the center ~70% of frame — effectively
+        // "zooms in" on the QR so small printed codes fill more of the
+        // analyzed area, without being so tight that slight misalignment
+        // causes a miss.
+        const smallestDim = Math.min(v.videoWidth, v.videoHeight);
+        const size = Math.round(smallestDim * 0.7);
+        const x = Math.round((v.videoWidth - size) / 2);
+        const y = Math.round((v.videoHeight - size) / 2);
+        return { x, y, width: size, height: size };
+      }
+    }
+  );
+
+  try {
+    await fallbackScanner.start();
+
+    // Give the camera stream a moment to fully stabilize before querying/
+    // applying hardware constraints (torch, zoom) — on some Android devices,
+    // constraints applied immediately after start() are silently ignored
+    // even though the call itself doesn't throw an error.
+    await new Promise(resolve => setTimeout(resolve, 400));
+
+    document.getElementById('torchBtn').classList.remove('hidden');
+    setupZoomControl(video);
+    showMsg("Camera started. Point at a QR code.", true);
+  } catch (err) {
+    showMsg("Camera error: " + err, false);
+  }
+}
+
+function setupZoomControl(video) {
+  try {
+    const stream = video.srcObject;
+    if (!stream) return;
+    const track = stream.getVideoTracks()[0];
+    if (!track || !track.getCapabilities) return;
+    const caps = track.getCapabilities();
+    if (!caps.zoom) return;
+
+    const slider = document.getElementById('zoomSlider');
+    slider.min = caps.zoom.min;
+    slider.max = caps.zoom.max;
+    slider.step = caps.zoom.step || 0.1;
+    // Default to a bit zoomed in (helps tiny printed QR codes), capped to
+    // the device's actual max so we never request an invalid value.
+    const defaultZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 2));
+    slider.value = defaultZoom;
+    document.getElementById('zoomControl').classList.remove('hidden');
+    applyZoom(defaultZoom);
+  } catch (e) {
+    // Zoom control not supported on this device — leave the control hidden.
+  }
+}
+
+async function applyZoom(value) {
+  if (!fallbackScanner) return;
+  try {
+    const video = document.querySelector('#reader video');
+    const track = video.srcObject.getVideoTracks()[0];
+    await track.applyConstraints({ advanced: [{ zoom: parseFloat(value) }] });
+  } catch (e) {
+    // Ignore — device doesn't support runtime zoom adjustment.
+  }
+}
+
+async function toggleTorch() {
+  if (!fallbackScanner) return;
+  try {
+    torchOn = !torchOn;
+    const video = document.querySelector('#reader video');
+    const track = video.srcObject.getVideoTracks()[0];
+    await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+    showMsg(torchOn ? "Flashlight ON" : "Flashlight OFF", true);
+  } catch (e) {
+    // Fall back to the library's own torch method, in case direct track
+    // control isn't supported but the library's internal handling is.
+    try {
+      if (torchOn) await fallbackScanner.turnFlashOn();
+      else await fallbackScanner.turnFlashOff();
+      showMsg(torchOn ? "Flashlight ON" : "Flashlight OFF", true);
+    } catch (e2) {
+      // This device genuinely doesn't support torch control at all.
+      torchOn = !torchOn;
+      document.getElementById('torchBtn').classList.add('hidden');
+      showMsg("Flashlight isn't controllable on this device — please turn it on manually from your phone's control center.", false);
+    }
+  }
+}
+
+function stopScan() {
+  if (fallbackScanner) {
+    fallbackScanner.stop();
+    fallbackScanner.destroy();
+    fallbackScanner = null;
+    document.getElementById('reader').innerHTML = '';
+  }
+  document.getElementById('torchBtn').classList.add('hidden');
+  document.getElementById('zoomControl').classList.add('hidden');
+}
+
+function showMsg(text, ok) {
+  const el = document.getElementById('msg');
+  el.className = 'msg ' + (ok ? 'ok' : 'err');
+  el.innerText = text;
+}
+
+async function validateCode() {
+  const code = document.getElementById('code').value.trim().toUpperCase();
+  if (!code) { showMsg("Enter or scan a code first.", false); return; }
+
+  const res = await fetch('/api/validate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({code})
+  });
+  const data = await res.json();
+
+  if (!data.ok) {
+    showMsg("❌ " + data.error, false);
+    document.getElementById('amountSection').classList.add('hidden');
+    document.getElementById('buyerInfo').classList.add('hidden');
+    currentCode = null;
+    return;
+  }
+
+  currentCode = code;
+  if (data.code_type === 'voucher') {
+    document.getElementById('buyerInfo').innerText = `🎟️ VOUCHER — ${data.name} | Balance: Rs. ${data.wallet_balance.toFixed(2)}`;
+  } else {
+    document.getElementById('buyerInfo').innerText = `✅ ${data.name} (${data.faculty})`;
+  }
+  document.getElementById('buyerInfo').classList.remove('hidden');
+  document.getElementById('amountSection').classList.remove('hidden');
+  showMsg("Valid QR. Enter amount to complete sale.", true);
+}
+
+async function recordPurchase() {
+  if (!currentCode) { showMsg("Validate a code first.", false); return; }
+  const amount = document.getElementById('amount').value;
+  const stall = document.getElementById('stall').value;
+
+  if (!amount || amount <= 0) { showMsg("Enter a valid amount.", false); return; }
+
+  const res = await fetch('/api/purchase', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({code: currentCode, amount, stall})
+  });
+  const data = await res.json();
+
+  if (data.ok) {
+    if (data.code_type === 'voucher') {
+      showMsg(`✅ Rs. ${amount} deducted for ${data.name}. Remaining balance: Rs. ${data.remaining_balance.toFixed(2)}`, true);
+    } else {
+      showMsg(`✅ Sale recorded for ${data.name}. New total: Rs. ${data.new_total}`, true);
+    }
+    setCodeField('');
+    document.getElementById('amount').value = '';
+    document.getElementById('amountSection').classList.add('hidden');
+    document.getElementById('buyerInfo').classList.add('hidden');
+    currentCode = null;
+  } else {
+    showMsg("❌ " + data.error, false);
+  }
+}
+</script>
+</body>
+</html>

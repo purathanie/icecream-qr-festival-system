@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Register QR</title>
+<script src="/static/js/html5-qrcode.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; background:#f0f4ff; margin:0; padding:1.5rem; }
+  h2 { color:#364fc7; text-align:center; }
+  .card { background:white; border-radius:14px; padding:1.5rem; max-width:420px; margin:0 auto; box-shadow:0 4px 12px rgba(0,0,0,0.08);}
+  input, select { width:100%; padding:0.8rem; margin:0.4rem 0; border-radius:8px; border:1px solid #ccc; font-size:1rem; box-sizing:border-box;}
+  button { width:100%; padding:0.9rem; background:#4c6ef5; color:white; border:none; border-radius:8px; font-size:1.05rem; font-weight:600; margin-top:0.6rem;}
+  button:hover { background:#364fc7; }
+  #reader { width:100%; margin-bottom:0.5rem; }
+  .msg { text-align:center; margin-top:1rem; padding:0.7rem; border-radius:8px; font-weight:600; }
+  .ok { background:#d3f9d8; color:#2b8a3e; }
+  .err { background:#ffe3e3; color:#c92a2a; }
+  .toggle { text-align:center; margin:0.5rem 0; }
+  .toggle button { width:auto; padding:0.5rem 1rem; background:#868e96; font-size:0.9rem;}
+</style>
+</head>
+<body>
+<h2>📝 Registration Desk</h2>
+<div class="card">
+  <div class="toggle">
+    <button onclick="toggleScanner()" id="toggleBtn">Use Camera to Scan</button>
+  </div>
+  <div id="reader"></div>
+
+  <input type="text" id="code" placeholder="QR Code (e.g. ICF-XXXXXXXX)" style="text-transform:uppercase">
+  <input type="text" id="name" placeholder="Full Name">
+  <input type="text" id="faculty" placeholder="Faculty">
+  <input type="tel" id="phone" placeholder="Phone Number">
+  <button onclick="submitRegistration()">Register</button>
+  <div id="msg"></div>
+</div>
+
+<script>
+let scanner = null;
+let scannerOn = false;
+
+function toggleScanner() {
+  if (!scannerOn) {
+    scanner = new Html5Qrcode("reader");
+    scanner.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: 220 },
+      (decodedText) => {
+        document.getElementById('code').value = decodedText.toUpperCase();
+        stopScanner();
+      }
+    ).catch(err => showMsg("Camera error: " + err, false));
+    document.getElementById('toggleBtn').innerText = "Stop Camera";
+    scannerOn = true;
+  } else {
+    stopScanner();
+  }
+}
+
+function stopScanner() {
+  if (scanner) {
+    scanner.stop().then(() => scanner.clear()).catch(() => {});
+  }
+  document.getElementById('toggleBtn').innerText = "Use Camera to Scan";
+  scannerOn = false;
+}
+
+function showMsg(text, ok) {
+  const el = document.getElementById('msg');
+  el.className = 'msg ' + (ok ? 'ok' : 'err');
+  el.innerText = text;
+}
+
+async function submitRegistration() {
+  const code = document.getElementById('code').value.trim().toUpperCase();
+  const name = document.getElementById('name').value.trim();
+  const faculty = document.getElementById('faculty').value.trim();
+  const phone = document.getElementById('phone').value.trim();
+
+  if (!code || !name || !faculty || !phone) {
+    showMsg("Please fill all fields.", false);
+    return;
+  }
+
+  const res = await fetch('/api/register', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({code, name, faculty, phone})
+  });
+  const data = await res.json();
+  showMsg(data.ok ? "✅ " + data.message : "❌ " + data.error, data.ok);
+  if (data.ok) {
+    document.getElementById('code').value = '';
+    document.getElementById('name').value = '';
+    document.getElementById('faculty').value = '';
+    document.getElementById('phone').value = '';
+  }
+}
+</script>
+</body>
+</html>

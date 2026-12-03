@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin Review</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#f8f9fa; margin:0; padding:1.5rem; }
+  h1 { text-align:center; color:#212529; margin-bottom:0.3rem; }
+  .subtitle { text-align:center; color:#868e96; margin-bottom:1.5rem; }
+  .tabs { display:flex; justify-content:center; gap:0.5rem; margin-bottom:1.5rem; flex-wrap:wrap;}
+  .tab-btn { padding:0.6rem 1.2rem; border:none; border-radius:8px; background:#e9ecef; cursor:pointer; font-weight:600; }
+  .tab-btn.active { background:#4c6ef5; color:white; }
+  .export-btn { padding:0.6rem 1.2rem; border:none; border-radius:8px; background:#2f9e44; color:white; cursor:pointer; font-weight:600; text-decoration:none; display:inline-block;}
+  .search-box { max-width:900px; margin:0 auto 1rem; }
+  .search-box input { width:100%; padding:0.7rem; border-radius:8px; border:1px solid #ccc; font-size:1rem; box-sizing:border-box;}
+  table { width:100%; max-width:900px; margin:0 auto; border-collapse:collapse; background:white; border-radius:12px; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,0.06);}
+  th, td { padding:0.7rem 0.9rem; text-align:left; font-size:0.92rem; border-bottom:1px solid #f1f3f5;}
+  th { background:#212529; color:white; position:sticky; top:0; }
+  tr:hover { background:#f1f3f5; }
+  .status-active { color:#2b8a3e; font-weight:600; }
+  .status-inactive { color:#868e96; }
+  .deact-btn { padding:0.35rem 0.7rem; border:none; border-radius:6px; background:#e03131; color:white; cursor:pointer; font-size:0.8rem; font-weight:600; }
+  .deact-btn:hover { background:#c92a2a; }
+  .deact-btn { background:#e03131; color:white; border:none; padding:0.4rem 0.8rem; border-radius:6px; cursor:pointer; font-size:0.85rem; font-weight:600;}
+  .deact-btn:hover { background:#c92a2a; }
+  .table-wrap { max-width:900px; margin:0 auto; max-height:65vh; overflow-y:auto; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,0.06);}
+  .hidden { display:none; }
+  .actions { display:flex; justify-content:center; gap:0.8rem; margin-bottom:1rem; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<h1>🔍 Admin — Full Review</h1>
+<div class="subtitle" id="lastUpdated">Loading...</div>
+
+<div class="tabs">
+  <button class="tab-btn active" id="tabReg" onclick="showTab('reg')">Registrations</button>
+  <button class="tab-btn" id="tabPur" onclick="showTab('pur')">Transactions</button>
+</div>
+
+<div class="actions">
+  <a class="export-btn" href="/api/admin/export/qrcodes.csv">⬇ Export Registrations CSV</a>
+  <a class="export-btn" href="/api/admin/export/purchases.csv">⬇ Export Transactions CSV</a>
+  <button class="tab-btn" onclick="refresh()">🔄 Refresh</button>
+</div>
+
+<div class="search-box">
+  <input type="text" id="search" placeholder="Search by name, code, faculty, phone or stall..." onkeyup="filterTable()">
+</div>
+
+<div id="regSection" class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Code</th><th>Type</th><th>Status</th><th>Name</th><th>Faculty</th><th>Phone</th><th>Balance</th><th>Registered At</th><th>Action</th></tr>
+    </thead>
+    <tbody id="regBody"></tbody>
+  </table>
+</div>
+
+<div id="purSection" class="table-wrap hidden">
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Code</th><th>Type</th><th>Name</th><th>Faculty</th><th>Amount</th><th>Stall</th><th>Time</th></tr>
+    </thead>
+    <tbody id="purBody"></tbody>
+  </table>
+</div>
+
+<script>
+let regData = [];
+let purData = [];
+let currentTab = 'reg';
+
+function showTab(tab) {
+  currentTab = tab;
+  document.getElementById('tabReg').classList.toggle('active', tab === 'reg');
+  document.getElementById('tabPur').classList.toggle('active', tab === 'pur');
+  document.getElementById('regSection').classList.toggle('hidden', tab !== 'reg');
+  document.getElementById('purSection').classList.toggle('hidden', tab !== 'pur');
+  document.getElementById('search').value = '';
+  filterTable();
+}
+
+function renderReg(rows) {
+  document.getElementById('regBody').innerHTML = rows.map(r => `
+    <tr>
+      <td>${r.code}</td>
+      <td>${r.code_type === 'voucher' ? '🎟️ Voucher' : 'Ticket'}</td>
+      <td class="status-${r.status}">${r.status}</td>
+      <td>${r.name || '-'}</td>
+      <td>${r.faculty || '-'}</td>
+      <td>${r.phone || '-'}</td>
+      <td>${r.code_type === 'voucher' ? `Rs. ${(r.wallet_balance ?? r.wallet_initial ?? 0).toFixed(2)} / ${r.wallet_initial}` : '-'}</td>
+      <td>${r.registered_at ? new Date(r.registered_at).toLocaleString() : '-'}</td>
+      <td>${r.status === 'active' ? `<button class="deact-btn" onclick="deactivate('${r.code}')">Deactivate</button>` : '-'}</td>
+    </tr>`).join('');
+}
+
+async function deactivate(code) {
+  if (!confirm(`Deactivate ${code}? This clears its registration and it can be re-registered.`)) return;
+  const res = await fetch('/api/admin/deactivate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({code})
+  });
+  const data = await res.json();
+  alert(data.ok ? data.message : ('Error: ' + data.error));
+  refresh();
+}
+
+function renderPur(rows) {
+  document.getElementById('purBody').innerHTML = rows.map(r => `
+    <tr>
+      <td>${r.id}</td>
+      <td>${r.code}</td>
+      <td>${r.code_type === 'voucher' ? '🎟️ Voucher' : 'Ticket'}</td>
+      <td>${r.name || '-'}</td>
+      <td>${r.faculty || '-'}</td>
+      <td>Rs. ${r.amount.toFixed(2)}</td>
+      <td>${r.stall || '-'}</td>
+      <td>${new Date(r.created_at).toLocaleString()}</td>
+    </tr>`).join('');
+}
+
+function filterTable() {
+  const q = document.getElementById('search').value.toLowerCase();
+  if (currentTab === 'reg') {
+    const filtered = regData.filter(r =>
+      (r.code||'').toLowerCase().includes(q) ||
+      (r.name||'').toLowerCase().includes(q) ||
+      (r.faculty||'').toLowerCase().includes(q) ||
+      (r.phone||'').toLowerCase().includes(q)
+    );
+    renderReg(filtered);
+  } else {
+    const filtered = purData.filter(r =>
+      (r.code||'').toLowerCase().includes(q) ||
+      (r.name||'').toLowerCase().includes(q) ||
+      (r.faculty||'').toLowerCase().includes(q) ||
+      (r.stall||'').toLowerCase().includes(q)
+    );
+    renderPur(filtered);
+  }
+}
+
+async function refresh() {
+  const [regRes, purRes] = await Promise.all([
+    fetch('/api/admin/qrcodes').then(r => r.json()),
+    fetch('/api/admin/purchases').then(r => r.json())
+  ]);
+  regData = regRes.qrcodes || [];
+  purData = purRes.purchases || [];
+  filterTable();
+  document.getElementById('lastUpdated').innerText =
+    `${regData.length} QR codes total | ${purData.length} transactions | Last updated: ${new Date().toLocaleTimeString()}`;
+}
+
+refresh();
+setInterval(refresh, 6000);
+</script>
+</body>
+</html>
